@@ -40,7 +40,7 @@ Pins: Nix-Alpine 20be96ff9386a768b3979cc3dbaf0a1297944d6d; Agni 532820ddbc14c4f7
 - [ ] P0 Actual derivation-backed components; typed capabilities; no placeholder OCI success.
 - [ ] P0 Reconcile nix.xd existing runtime and store primitives with Nix-Alpine.
 - [ ] P1 One builder session and existing named-volume/signed cache integration.
-- [ ] P1 Validated service graph and functional profile extension.
+- [x] P1 Validated service graph and functional profile extension (attempt 18 fixture scope).
 - [ ] P1 Application-independent two-component fixture acceptance (below).
 - [ ] P1 Actual Smoke outputs and Agni unified topology.
 - [ ] P2 Qualify logma.
@@ -53,13 +53,13 @@ Pins: Nix-Alpine 20be96ff9386a768b3979cc3dbaf0a1297944d6d; Agni 532820ddbc14c4f7
 
 ## Generic acceptance gates (all pending unless observed)
 
-- [ ] Q01 Unrelated ordinary flake executes through Makefile.
-- [ ] Q02 Two real component derivations compose.
-- [ ] Q03 Child inherits parent components.
-- [ ] Q04 Duplicate services, missing dependencies and cycles rejected.
+- [x] Q01 Unrelated fixture flake executes through Makefile (attempt 18).
+- [x] Q02 Two real component derivations compose (attempt 18, text payloads).
+- [x] Q03 Child inherits parent components (attempt 18).
+- [x] Q04 Duplicate services, missing dependencies and cycles rejected (attempt 18).
 - [ ] Q05 Wrong SHA/inconsistent lock rejected.
 - [ ] Q06 Realized outputs reused in store.
-- [x] Q07 Export bytes readable after builder removal (metadata file; attempt 14; directory/OCI cases still require coverage).
+- [x] Q07 Export bytes readable after builder removal (metadata attempt 14, directory payloads attempt 18; OCI separate Q08).
 - [ ] Q08 Real archive imports into Podman and verifies image identity.
 - [ ] Q09 Dependency and readiness ordering observed.
 - [ ] Q10 Failure propagates nonzero.
@@ -90,3 +90,5 @@ Read current roadmap and exact candidate sources, identify first unresolved gate
 - 2026-12-03: Attempt 17 FAILED (https://github.com/xd-dash/huram-abi-master/actions/runs/47035606621, job 144010912322). Non-login shell successfully located make and nix; make lock-metadata exited 1. Failure-only evidence uploaded; both scoped volumes removed; v4 cache publication correctly skipped. Source inspection found literal $tmp rather than $$tmp in Make recipe. Fixed escaping and diagnostics in eb7a1a960eab48970507d1b793ab4fd58afddcc6. Generic kernel candidate 311034d86c53527605df12bce8248cd41aac7bfb adds derivation artifact references, duplicate and dependency cycle/missing checks, deterministic order, extendProfile and manifest references. 412f0a4e60fc4fa7a262c1edf64fa684f5e335be separates build closure and optional capabilities. fb2bd62e574b7b223ab53ec87f08e742048ce236 and 71604920373a390db7b0b54e7a8e4b918abc13a6 expose explicit archive-format helper with structural checks and checksum (not full image validation). Fixture a6c9f0a9141b483fc7995b2c6088089e4411662f and lock 9f6b7033912af78b9e07fb7db40c3874bad59fd2 cover two derivations, inheritance, graph negatives, missing capabilities and directory export. Huram df1ce7dc761a7bd1c7edfb9f2840928eb53d8876 temporarily selects unrelated fixture in existing modular workflow, no Agni/Smoke checkout. Attempt 18 request 0870c0414ead13b517c2c8102df6ef2f54308b19; observed runs [{"id":47036346368,"name":"Modular profile qualification","status":"in_progress","conclusion":null,"run_number":18,"jobs_url":"https://api.github.com/repos/xd-dash/huram-abi-master/actions/runs/47036346368/jobs","logs_url":"https://api.github.com/repos/xd-dash/huram-abi-master/actions/runs/47036346368/logs","workflow_id":439094495}]. All new kernel changes remain unqualified; Q01-Q06 pending, Q07 directory pending. Builder reproducibility and runtime reconciliation remain outstanding. Next inspect fixture, fix failures, qualify positive cache restore and actual OCI archives, audit callers before migrating Agni and restoring incremental profile dispatch.
 
 - 2026-12-03: Attempt 18 reached cached builder execution; source verification and canonical image action passed, final results pending at observation. Reviewed nix.xd 752c545da44883e617db7afad988fc9c4756ee1f: lib/nix_alpine_runtime/launch.py owns validated flake app argv and selected store; lib/workloads.py already provides immutable source resolution, GC roots, generation hashes, flock and bounded readiness/identity probes; lib/composition_artifact.py provides owner-to-host atomic export and SHA256 validation; lib/compositions.py validates placement/store ownership/readers; lib/runtime_grants.py validates scoped mounts and grants. lib/compose_runtime.py is explicitly shared-store-matrix-specific and is not a generic service runtime. Preserve these mechanisms and reconcile interfaces, do not clone controller or add a parallel runtime. Service graph is Nix-Alpine-owned; placement, transport, grants, generation and store authority remain nix.xd-owned; Agni owns domain topology and deployment rendering. Artifact handoff should share source revision, system, output name, hash and format semantics; existing executable export must not be treated as OCI import qualification. Q12 and runtime reconciliation remain pending until integration tests. No new runtime adapter introduced.
+
+- 2026-12-03: Attempt 18 PASSED (https://github.com/xd-dash/huram-abi-master/actions/runs/47036346368, job 144013389737, artifact 15685588773, 2176 bytes). Logs show positive/negative check derivations realized, profile closure built, static executable passed, host lock equality and producer/consumer bytes checked after builder removal, scoped volumes removed. Q01-Q04 accepted within fixture scope; Q07 files/directories accepted; Q05 positive locked execution accepted but deliberate mismatch rejection still pending. Initial v4 cache saved under volumes-v4-Linux-ARM64-fixture-v1-b381865c5877d0d5c878a3655246c9fcf4c603373a24dd03a73a5673db9136b1. Huram eb7fcb962e88603558a4347b8585c606d3073d19 requires exact cache hit and usable snapshot plus offline, no substitution, max-jobs=0 for build/check/static/export. Attempt 19 request d280b04e8350cee04cce3106efbfb692175617ae preserves exact fixture revision; observed runs [{"id":47036815702,"name":"Modular profile qualification","status":"in_progress","conclusion":null,"run_number":19,"jobs_url":"https://api.github.com/repos/xd-dash/huram-abi-master/actions/runs/47036815702/jobs","logs_url":"https://api.github.com/repos/xd-dash/huram-abi-master/actions/runs/47036815702/logs","workflow_id":439094495}]. Q06 pending independent warm-cache result. Builder pinning, actual OCI archive and runtime reconciliation remain outstanding.
