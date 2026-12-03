@@ -59,7 +59,7 @@ Pins: Nix-Alpine 20be96ff9386a768b3979cc3dbaf0a1297944d6d; Agni 532820ddbc14c4f7
 - [ ] Q04 Duplicate services, missing dependencies and cycles rejected.
 - [ ] Q05 Wrong SHA/inconsistent lock rejected.
 - [ ] Q06 Realized outputs reused in store.
-- [ ] Q07 Export bytes readable after builder removal.
+- [x] Q07 Export bytes readable after builder removal (metadata file; attempt 14; directory/OCI cases still require coverage).
 - [ ] Q08 Real archive imports into Podman and verifies image identity.
 - [ ] Q09 Dependency and readiness ordering observed.
 - [ ] Q10 Failure propagates nonzero.
@@ -76,3 +76,5 @@ Read current roadmap and exact candidate sources, identify first unresolved gate
 - 2026-12-03: Architecture review recorded; no complete profile qualified. Next: repair generic materialization and immutable request checkout, then qualify export transport independently of real OCI capability.
 
 - 2026-12-03: Generic show/check/build/run/develop and shared materialize implemented in e976d392bcffd0c418a28b1d2b106fc46228150c; existing COMPOSITION_FLAKE retained temporarily for caller migration. Huram immutable request checkout and regular-file export check committed in 07c2711bac381d0aa703e9bf8725abfae0b8cef8. Attempt 14 request 61830b247a745b43399149bf60940824dc924209 submitted; qualification not yet observed. This tests metadata transport, not OCI bytes. Q01/Q05/Q07 remain unchecked pending evidence. Next after export pass: immutable locks and consumed pins, then real derivation-backed composition and cache integration.
+
+- 2026-12-03: Attempt 14 PASSED (https://github.com/xd-dash/huram-abi-master/actions/runs/47030454057, job 143993726270, artifact 15683832606, 849 bytes). Host regular-file and JSON checks passed after builder removal. Q07 metadata transport accepted; not OCI/runtime acceptance. Logs show repeated unlocked nixpkgs resolution at c555305170f8bdcc9d420912c04cdf3d6d61d08c, narHash sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=. Next: lock inputs and remove unused Smoke pin from static-only qualification.
