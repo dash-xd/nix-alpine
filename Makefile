@@ -10,6 +10,7 @@ RUNTIME_ENGINE ?= podman
 QUALIFY_COREOS ?= 0
 NIX ?= nix
 NIX_ARGS ?=
+NIX_FEATURE_ARGS ?= --extra-experimental-features 'nix-command flakes'
 COMPONENT ?=
 COMPONENT_FLAKE ?=
 
@@ -38,39 +39,39 @@ compose-add: compose-init
 
 compose-profile: compose-init
 	@test -n "$(PROFILE)" || { echo 'PROFILE is required' >&2; exit 2; }
-	@$(NIX) flake show $(NIX_ARGS) "$(COMPOSITION_FLAKE)" --json >/dev/null
+	@$(NIX) flake show $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)" --json >/dev/null
 	@echo "COMPOSITION_PROFILE=$(PROFILE) declared"
 
 compose-manifest: compose-init
 	@test -n "$(PROFILE)" || { echo 'PROFILE is required' >&2; exit 2; }
 	@mkdir -p "$(ARTIFACT_ROOT)"
-	@$(NIX) eval $(NIX_ARGS) --json "$(COMPOSITION_FLAKE)#$(PROFILE)-manifest" > "$(MANIFEST).tmp"
+	@$(NIX) eval $(NIX_FEATURE_ARGS) $(NIX_ARGS) --json "$(COMPOSITION_FLAKE)#$(PROFILE)-manifest" > "$(MANIFEST).tmp"
 	@mv "$(MANIFEST).tmp" "$(MANIFEST)"
 	@echo "COMPOSITION_MANIFEST=$(MANIFEST)"
 
 compose-build: compose-manifest
-	@$(NIX) build $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-all" --no-link
+	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-all" --no-link
 	@echo 'COMPOSITION_BUILD=passed'
 
 compose-export: compose-build
 	@mkdir -p "$(ARTIFACT_ROOT)/archives"
-	@$(NIX) build $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-oci" --out-link "$(ARTIFACT_ROOT)/profile-oci"
+	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-oci" --out-link "$(ARTIFACT_ROOT)/profile-oci"
 	@test -e "$(ARTIFACT_ROOT)/profile-oci"
 	@echo 'COMPOSITION_EXPORT=passed'
 
 compose-run:
 	@test -f "$(MANIFEST)" || { echo "manifest not found: $(MANIFEST)" >&2; exit 2; }
 	@test "$(RUNTIME_ENGINE)" = podman || { echo 'only podman is supported by this adapter' >&2; exit 2; }
-	@$(NIX) run $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-runtime"
+	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-runtime"
 	@echo 'COMPOSITION_RUNTIME=passed manifest=$(MANIFEST) engine=podman'
 
 compose-static: compose-manifest compose-build
-	@$(NIX) run $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-static"
+	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-static"
 	@echo 'COMPOSITION_STATIC=passed'
 
 compose-qualify: compose-manifest compose-build
-	@$(NIX) run $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-static"
-	@$(NIX) run $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-runtime"
-	@if [ "$(QUALIFY_COREOS)" = 1 ]; then $(NIX) run $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-coreos"; fi
-	@if [ -n "$(TARGET)" ]; then $(NIX) run $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(TARGET)"; fi
+	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-static"
+	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-runtime"
+	@if [ "$(QUALIFY_COREOS)" = 1 ]; then $(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-coreos"; fi
+	@if [ -n "$(TARGET)" ]; then $(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(TARGET)"; fi
 	@echo 'COMPOSITION_QUALIFICATION=passed'
