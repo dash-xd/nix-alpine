@@ -12,6 +12,7 @@ RUNTIME_ENGINE ?= podman
 QUALIFY_COREOS ?= 0
 NIX ?= nix
 NIX_ARGS ?=
+LOCK_GUARD := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/lib/verify-lock.sh
 NIX_FEATURE_ARGS ?= --extra-experimental-features 'nix-command flakes'
 COMPONENT ?=
 COMPONENT_FLAKE ?=
@@ -41,7 +42,7 @@ compose-add: compose-init
 
 compose-profile: compose-init
 	@test -n "$(PROFILE)" || { echo 'PROFILE is required' >&2; exit 2; }
-	@$(NIX) flake show $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)" --json >/dev/null
+	@$(MAKE) --no-print-directory show FLAKE="$(COMPOSITION_FLAKE)" >/dev/null
 	@echo "COMPOSITION_PROFILE=$(PROFILE) declared"
 
 compose-manifest: compose-init
@@ -51,7 +52,7 @@ compose-manifest: compose-init
 	@echo "COMPOSITION_MANIFEST=$(MANIFEST)"
 
 compose-build: compose-manifest
-	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-all" --no-link
+	@$(MAKE) --no-print-directory build FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(PROFILE)-all"
 	@echo 'COMPOSITION_BUILD=passed'
 
 compose-export: compose-build
@@ -62,38 +63,42 @@ compose-export: compose-build
 compose-run:
 	@test -f "$(MANIFEST)" || { echo "manifest not found: $(MANIFEST)" >&2; exit 2; }
 	@test "$(RUNTIME_ENGINE)" = podman || { echo 'only podman is supported by this adapter' >&2; exit 2; }
-	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-runtime"
+	@$(MAKE) --no-print-directory run FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(PROFILE)-runtime"
 	@echo 'COMPOSITION_RUNTIME=passed manifest=$(MANIFEST) engine=podman'
 
 compose-static: compose-manifest compose-build
-	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-static"
+	@$(MAKE) --no-print-directory run FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(PROFILE)-static"
 	@echo 'COMPOSITION_STATIC=passed'
 
 compose-qualify: compose-manifest compose-build
-	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-static"
-	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-runtime"
-	@if [ "$(QUALIFY_COREOS)" = 1 ]; then $(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-coreos"; fi
-	@if [ -n "$(TARGET)" ]; then $(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(TARGET)"; fi
+	@$(MAKE) --no-print-directory run FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(PROFILE)-static"
+	@$(MAKE) --no-print-directory run FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(PROFILE)-runtime"
+	@if [ "$(QUALIFY_COREOS)" = 1 ]; then $(MAKE) --no-print-directory run FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(PROFILE)-coreos"; fi
+	@if [ -n "$(TARGET)" ]; then $(MAKE) --no-print-directory run FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(TARGET)"; fi
 	@echo 'COMPOSITION_QUALIFICATION=passed'
 
-.PHONY: show check build run develop materialize
-show:
-	@$(NIX) flake show $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)"
-check:
-	@$(NIX) flake check $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)"
-build:
-	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)$(if $(TARGET),#$(TARGET))" --no-link
-run:
-	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)$(if $(TARGET),#$(TARGET))"
-develop:
-	@$(NIX) develop $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)$(if $(TARGET),#$(TARGET))"
-materialize:
+.PHONY: show check build run develop materialize verify-lock
+verify-lock:
+	@set -eu; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
+	  $(MAKE) --no-print-directory lock-metadata OUTPUT="$tmp/metadata.json"
+
+show: verify-lock
+	@$(NIX) flake show $(NIX_FEATURE_ARGS) $(NIX_ARGS) --no-update-lock-file --no-write-lock-file "$(FLAKE)"
+check: verify-lock
+	@$(NIX) flake check $(NIX_FEATURE_ARGS) $(NIX_ARGS) --no-update-lock-file --no-write-lock-file "$(FLAKE)"
+build: verify-lock
+	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) --no-update-lock-file --no-write-lock-file "$(FLAKE)$(if $(TARGET),#$(TARGET))" --no-link
+run: verify-lock
+	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) --no-update-lock-file --no-write-lock-file "$(FLAKE)$(if $(TARGET),#$(TARGET))"
+develop: verify-lock
+	@$(NIX) develop $(NIX_FEATURE_ARGS) $(NIX_ARGS) --no-update-lock-file --no-write-lock-file "$(FLAKE)$(if $(TARGET),#$(TARGET))"
+materialize: verify-lock
 	@test -n "$(OUTPUT)" && test -n "$(TARGET)"
 	@set -eu; \
 	  mkdir -p "$$(dirname "$(OUTPUT)")"; \
 	  tmp=$$(mktemp -d "$$(dirname "$(OUTPUT)")/.materialize.XXXXXXXX"); \
 	  trap 'rm -rf "$$tmp"' EXIT HUP INT TERM; \
-	  $(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)#$(TARGET)" --out-link "$$tmp/result"; \
+	  $(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) --no-update-lock-file --no-write-lock-file "$(FLAKE)#$(TARGET)" --out-link "$$tmp/result"; \
 	  test -e "$$tmp/result"; \
 	  cp -RL "$$tmp/result" "$$tmp/export"; \
 	  test ! -d "$(OUTPUT)" || test -L "$(OUTPUT)" || { echo 'refusing to overwrite existing directory' >&2; exit 2; }; \
@@ -108,4 +113,5 @@ lock-metadata:
 	  trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
 	  $(NIX) flake metadata $(NIX_FEATURE_ARGS) $(NIX_ARGS) --json --no-write-lock-file "$(FLAKE)" > "$$tmp" || { rc=$$?; echo "flake metadata failed (exit $$rc)" >&2; exit "$$rc"; }; \
 	  test -s "$$tmp" || { echo 'flake metadata returned empty output' >&2; exit 1; }; \
-	  chmod 0644 "$$tmp"; mv -fT "$$tmp" "$(OUTPUT)"
+	  sh "$(LOCK_GUARD)" "$(FLAKE)" "$tmp"; \
+	  chmod 0644 "$tmp"; mv -fT "$$tmp" "$(OUTPUT)"
