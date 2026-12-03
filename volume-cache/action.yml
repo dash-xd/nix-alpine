@@ -268,7 +268,7 @@ runs:
           bash -c '
             set -euo pipefail
             echo "::notice::running builder command with timeout $NIX_ALPINE_COMMAND_TIMEOUT"
-            timeout --foreground "$NIX_ALPINE_COMMAND_TIMEOUT" bash -lc "$NIX_ALPINE_BUILDER_COMMAND"
+            timeout --foreground "$NIX_ALPINE_COMMAND_TIMEOUT" bash --noprofile --norc -c "$NIX_ALPINE_BUILDER_COMMAND"
 
             if [[ "$NIX_SHARED_CACHE_ENABLED" == "true" &&
                   "$NIX_SHARED_CACHE_PUBLISHER" == "true" ]]; then
