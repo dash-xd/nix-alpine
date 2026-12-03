@@ -38,8 +38,8 @@ in {
       runtimeAdapter = adapter;
       components = map (component: {
         name = component.name;
-        repository = component.repository;
-        revision = component.revision;
+        repository = component.repository or null;
+        revision = component.revision or null;
         inputs = component.inputs or {};
         outputs = component.outputs or [];
       }) profile.components;
