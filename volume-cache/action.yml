@@ -52,19 +52,27 @@ inputs:
     required: false
     default: auto
   shared-cache-access-key-id:
-    description: HMAC access key ID for the shared object store.
+    description: Read-only HMAC identity for the shared object store.
     required: false
     default: ""
   shared-cache-secret-access-key:
-    description: HMAC secret access key for the shared object store.
+    description: Read-only HMAC secret for the shared object store.
     required: false
     default: ""
   shared-cache-public-key:
     description: Nix binary-cache public signing key (name:base64).
     required: false
     default: ""
+  shared-cache-write-access-key-id:
+    description: Separate HMAC identity authorized to publish objects.
+    required: false
+    default: ""
+  shared-cache-write-secret-access-key:
+    description: Separate HMAC secret authorized to publish objects.
+    required: false
+    default: ""
   shared-cache-private-key:
-    description: Nix binary-cache private signing key used only by publishing builders.
+    description: Nix signing key available only to the post-build publisher.
     required: false
     default: ""
   shared-cache-publish-paths:
@@ -189,7 +197,6 @@ runs:
         ACCESS_KEY_ID: ${{ inputs.shared-cache-access-key-id }}
         SECRET_ACCESS_KEY: ${{ inputs.shared-cache-secret-access-key }}
         PUBLIC_KEY: ${{ inputs.shared-cache-public-key }}
-        PRIVATE_KEY: ${{ inputs.shared-cache-private-key }}
       run: |
         set -euo pipefail
         if [[ -z "$BUCKET" ]]; then
@@ -209,19 +216,6 @@ runs:
           fi
         done
 
-        cache_dir="$RUNNER_TEMP/nix-shared-cache"
-        mkdir -p "$cache_dir"
-        chmod 700 "$cache_dir"
-
-        if [[ -n "$PRIVATE_KEY" ]]; then
-          printf '%s\n' "$PRIVATE_KEY" > "$cache_dir/private-key"
-          chmod 600 "$cache_dir/private-key"
-          echo "::add-mask::$PRIVATE_KEY"
-          echo "publisher=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "publisher=false" >> "$GITHUB_OUTPUT"
-        fi
-
         echo "::add-mask::$ACCESS_KEY_ID"
         echo "::add-mask::$SECRET_ACCESS_KEY"
         echo "enabled=true" >> "$GITHUB_OUTPUT"
@@ -234,10 +228,7 @@ runs:
         NIX_SHARED_CACHE_ENABLED: ${{ steps.shared-cache.outputs.enabled }}
         NIX_SHARED_CACHE_URL: ${{ steps.shared-cache.outputs.url }}
         NIX_SHARED_CACHE_PUBLIC_KEY: ${{ inputs.shared-cache-public-key }}
-        NIX_SHARED_CACHE_PUBLISHER: ${{ steps.shared-cache.outputs.publisher }}
-        NIX_SHARED_CACHE_PUBLISH_PATHS: ${{ inputs.shared-cache-publish-paths }}
         NIX_ALPINE_COMMAND_TIMEOUT: ${{ inputs.command-timeout }}
-        NIX_SHARED_CACHE_PUBLISH_TIMEOUT: ${{ inputs.publish-timeout }}
         AWS_ACCESS_KEY_ID: ${{ inputs.shared-cache-access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.shared-cache-secret-access-key }}
         AWS_EC2_METADATA_DISABLED: "true"
@@ -257,10 +248,6 @@ runs:
           NIX_CONFIG="$NIX_CONFIG
         extra-substituters = $NIX_SHARED_CACHE_URL
         extra-trusted-public-keys = $NIX_SHARED_CACHE_PUBLIC_KEY"
-          if [[ "$NIX_SHARED_CACHE_PUBLISHER" == "true" ]]; then
-            NIX_CONFIG="$NIX_CONFIG
-        secret-key-files = /run/nix-shared-cache/private-key"
-          fi
         fi
         export NIX_CONFIG
 
@@ -274,10 +261,7 @@ runs:
           -e XDG_CACHE_HOME
           -e NIX_SHARED_CACHE_ENABLED
           -e NIX_SHARED_CACHE_URL
-          -e NIX_SHARED_CACHE_PUBLISHER
-          -e NIX_SHARED_CACHE_PUBLISH_PATHS
           -e NIX_ALPINE_COMMAND_TIMEOUT
-          -e NIX_SHARED_CACHE_PUBLISH_TIMEOUT
           -e AWS_ACCESS_KEY_ID
           -e AWS_SECRET_ACCESS_KEY
           -e AWS_EC2_METADATA_DISABLED
@@ -286,12 +270,6 @@ runs:
           -v "$GITHUB_WORKSPACE:/workspace"
           -w "/workspace/${{ inputs.workdir }}"
         )
-
-        if [[ "$NIX_SHARED_CACHE_PUBLISHER" == "true" ]]; then
-          docker_args+=(
-            -v "$RUNNER_TEMP/nix-shared-cache:/run/nix-shared-cache:ro"
-          )
-        fi
 
         docker run "${docker_args[@]}" \
           "${{ inputs.image-name }}" \
@@ -302,17 +280,23 @@ runs:
             echo "::notice::running builder command with timeout $NIX_ALPINE_COMMAND_TIMEOUT"
             timeout --foreground "$NIX_ALPINE_COMMAND_TIMEOUT" bash --noprofile --norc -c "$NIX_ALPINE_BUILDER_COMMAND"
 
-            if [[ "$NIX_SHARED_CACHE_ENABLED" == "true" &&
-                  "$NIX_SHARED_CACHE_PUBLISHER" == "true" ]]; then
-              destination="$NIX_SHARED_CACHE_URL&secret-key=/run/nix-shared-cache/private-key"
-              for target in $NIX_SHARED_CACHE_PUBLISH_PATHS; do
-                resolved="$(readlink -f "$target")"
-                test -e "$resolved"
-                echo "::notice::publishing $resolved to shared Nix cache with timeout $NIX_SHARED_CACHE_PUBLISH_TIMEOUT"
-                timeout --foreground "$NIX_SHARED_CACHE_PUBLISH_TIMEOUT" nix copy --to "$destination" "$resolved"
-              done
-            fi
           '
+
+    - name: Publish authorized store outputs
+      shell: bash
+      env:
+        PRIVATE_KEY: ${{ inputs.shared-cache-private-key }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.shared-cache-write-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.shared-cache-write-secret-access-key }}
+        READ_ACCESS_KEY_ID: ${{ inputs.shared-cache-access-key-id }}
+        DESTINATION: ${{ steps.shared-cache.outputs.url }}
+        PUBLISH_PATHS: ${{ inputs.shared-cache-publish-paths }}
+        PUBLISH_TIMEOUT: ${{ inputs.publish-timeout }}
+        IMAGE: ${{ inputs.image-name }}
+        STORE: ${{ inputs.store-volume }}
+        WORKDIR: ${{ inputs.workdir }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/publish.sh"
 
     - name: Export /nix named volume
       if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
