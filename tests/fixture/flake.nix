@@ -29,6 +29,16 @@
           test "$(cat ${consumer.artifacts.payload})" = fixture-consumer
         '';
       };
+      image = pkgs.dockerTools.buildLayeredImage {
+        name = "localhost/composition-fixture";
+        tag = "qualified";
+        contents = [ pkgs.busybox ];
+        config.Cmd = [ "/bin/echo" "fixture-image" ];
+      };
+      archive = import ../../lib/oci.nix { inherit pkgs; } {
+        name = "fixture"; inherit image; format = "docker-archive";
+        archive = "fixture.tar.gz";
+      };
       outputs = import ../../lib/qualification.nix { inherit pkgs; } {
         profileName = "fixture";
         inherit manifest static;
@@ -46,6 +56,7 @@
     in {
       packages.${system} = outputs // {
         default = producer.artifacts.payload;
+        fixture-image = archive.output;
         fixture-directory = pkgs.runCommand "fixture-directory" {} ''
           mkdir -p "$out"
           cp ${producer.artifacts.payload} "$out/producer"
