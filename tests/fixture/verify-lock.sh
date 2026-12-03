@@ -10,6 +10,13 @@ mkdir -p "$scratch/tests"
 cp -R "$checkout/lib" "$scratch/lib"
 cp -R "$checkout/tests/fixture" "$scratch/tests/fixture"
 fixture="$scratch/tests/fixture"
+# Inspect expanded recipes before invoking the real resolver.
+make -n -C "$checkout" verify-lock FLAKE="path:$fixture" > "$evidence/make-expanded.log"
+grep -F 'tmp=$(mktemp -d)' "$evidence/make-expanded.log"
+grep -F 'lock-metadata OUTPUT="$tmp/metadata.json"' "$evidence/make-expanded.log"
+make -n -C "$checkout" lock-metadata FLAKE="path:$fixture" OUTPUT="$scratch/dry-run.json" >> "$evidence/make-expanded.log"
+grep -F '"$tmp";' "$evidence/make-expanded.log"
+test ! -e "$scratch/dry-run.json"
 make -C "$checkout" lock-metadata FLAKE="path:$fixture" OUTPUT="$scratch/positive.json" NIX_ARGS=--no-update-lock-file
 mkdir -p "$scratch/replacement"
 printf '%s\n' '{ outputs = { self }: {}; }' > "$scratch/replacement/flake.nix"
