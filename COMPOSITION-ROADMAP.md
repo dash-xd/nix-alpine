@@ -1,0 +1,76 @@
+# Composition roadmap — 2026-12-03 UTC
+
+Normative continuation checklist for Nix-Alpine composition work. Read this file before editing execution, composition, cache, runtime, or qualification paths. Update it in the same change series with exact commits, Huram run links and observed acceptance. A committed correction is not a passed gate. Do not repeat a passed gate without an affected input change or a new objective.
+
+## Ownership and constraints
+
+- Huram Abi Master owns all CI/CD dispatch, Blacksmith ARM (2 vCPU), evidence and cache transport. No Agni-hosted CI. Use exact triggering SHA, not moving request branch.
+- nix.xd owns bootstrap, provider selection, immutable staging, store domains, grants, SSH and generic runtime transport. macOS is disposable bootstrap only.
+- Nix-Alpine owns one generic Makefile execution interface, reusable Nix composition helpers and artifact materialization. Reconcile existing nix.xd runtime primitives; do not build a second runtime engine.
+- Agni owns service topology, deployment lifecycle, Butane/Ignition/systemd/Quadlet and application acceptance. No generic executor or second application Makefile.
+- Smoke owns reusable executable workflows, GHXD device auth and Logmash. No duplicated credential or Go build logic in Agni.
+- Component flakes own actual packages, image derivations and checks. Nix-Alpine must execute unrelated flakes without domain knowledge.
+- No CoreOS boot/activation during this phase; only rendering/ordering validation later. No broad socket/privileged workaround, secrets in store/cache/logs, or concurrent writers to one store.
+- Use exact SHA and immutable lock graph, not CalVer as identity. Preserve evidence under declared artifact root and local logs under ~/.local/nix.xd/logs.
+
+## Baseline review and evidence
+
+Attempt 12: https://github.com/xd-dash/huram-abi-master/actions/runs/47028116920 — manifest passed, build failed on shell expansion of Nix provider variable in Quadlet path. Agni fixed six interpolations in 532820ddbc14c4f79e6a0be4bdc9b7686ad76db4. Huram eff9957933d57be20d000e4dbdaa390f2d87688c enabled hidden artifact upload and missing-file failure.
+
+Attempt 13: https://github.com/xd-dash/huram-abi-master/actions/runs/47028464577 — ARM allocation, Agni/Nix-Alpine source verification, builder restore, manifest, derivation build, rendered Quadlet assertions and static executable passed. Export failed: profile-oci is a dangling store symlink outside disposable builder. Artifact 15682526708 exists (494 bytes); not an OCI image. Runtime and CoreOS not executed.
+Pins: Nix-Alpine 20be96ff9386a768b3979cc3dbaf0a1297944d6d; Agni 532820ddbc14c4f79e6a0be4bdc9b7686ad76db4; Smoke 8fae061a64bf6ff6c2968e93a0db32db0e4de6dd (declared but not consumed); Huram 39ad99434d2a6f10e4aa6fc51588c369a5ce1bef.
+
+## Design findings and decisions
+
+1. Make selects flake operations, not imperative component registration. Remove no-op compose-add and misleading compose-profile; consolidate FLAKE/TARGET naming with nix.xd and migrate callers. Ordinary show/check/build/run/develop must work without composition library.
+2. Reuse one builder session/store across phases; reuse existing action.yaml and volume-cache/action.yml after review. Builder image, Nix binary cache, Podman image store are distinct. Materialize bytes, not store links; verify exports after container removal.
+3. mkComponent/mkProfile/mkManifest retain minimal API; component artifacts are actual derivations, not strings. Reject duplicate components/services, missing/cyclic dependencies, invalid paths, conflicting bindings; explicit extension of parent profile rather than repeated lists. Keep policy with consumer.
+4. Separate evaluation, build bundle, static checks, runtime checks and export. Building shell executable does not run it. No manifest fallback for missing OCI; omit unsupported capability. Remove generic CoreOS switch when migrating caller.
+5. Expose and reuse lib/oci.nix, distinguish Docker archive and OCI archive formats; validate format, architecture, archive hash, immutable image ID/digest and declared reference. CalVer reserved tags are not qualification.
+6. Agni manifest and Quadlet topology differ (Logma dependency on Redis vs nginx; transport settings inconsistent). Render both from one domain graph. Existing profile-runtime.sh duplicates generic adapter and contains literal backslash-t bug, swallowed process-substitution errors, unverified load output, no readiness, nonunique names, optional env ambiguity and observer without effect check. Reconcile with existing nix.xd runtime before replacing.
+7. Smoke declared pin unused; root flake source-build is not named Logmash/GHXD package interface. Consume actual owner outputs or remove unused pin. Auth separate from ordinary builds.
+8. Builder Alpine latest, network installer/channel and absent Agni composition lock undermine reproducibility; pin base digest, installer checksum, Nixpkgs lock and source graph. Root builder HOME mismatch and chown workaround need ownership boundary correction; sandbox disabled is not isolation proof.
+9. nix.xd main and v20261201 (752c545da44883e617db7afad988fc9c4756ee1f) differ; old Nix-Alpine pin 80a2821b and flake=false. Inventory existing store, runtime, workload, OCI, grants and transport before adding primitives. Move domain topology out of nix.xd. Reconcile stale AGENTS/docs and branches, no circular dependency.
+
+## Ordered implementation checklist
+
+- [x] Preserve partial attempt 13 acceptance and failure evidence.
+- [ ] P0 Generic flake execution and output materialization; remove misleading targets after caller migration.
+- [ ] P0 Immutable request checkout, dependency locks, builder identity, consumed pins.
+- [ ] P0 Actual derivation-backed components; typed capabilities; no placeholder OCI success.
+- [ ] P0 Reconcile nix.xd existing runtime and store primitives with Nix-Alpine.
+- [ ] P1 One builder session and existing named-volume/signed cache integration.
+- [ ] P1 Validated service graph and functional profile extension.
+- [ ] P1 Application-independent two-component fixture acceptance (below).
+- [ ] P1 Actual Smoke outputs and Agni unified topology.
+- [ ] P2 Qualify logma.
+- [ ] P2 Qualify logma-skymill.
+- [ ] P2 Qualify fatline.
+- [ ] P2 Qualify farcaster-candidate.
+- [ ] P2 Replace monolithic Huram workflow; archive/delete obsolete callers and branches with negative regression tests.
+- [ ] P2 Validate deployment rendering without CoreOS boot.
+- [ ] P2 Reconcile mainline and normative docs across repos.
+
+## Generic acceptance gates (all pending unless observed)
+
+- [ ] Q01 Unrelated ordinary flake executes through Makefile.
+- [ ] Q02 Two real component derivations compose.
+- [ ] Q03 Child inherits parent components.
+- [ ] Q04 Duplicate services, missing dependencies and cycles rejected.
+- [ ] Q05 Wrong SHA/inconsistent lock rejected.
+- [ ] Q06 Realized outputs reused in store.
+- [ ] Q07 Export bytes readable after builder removal.
+- [ ] Q08 Real archive imports into Podman and verifies image identity.
+- [ ] Q09 Dependency and readiness ordering observed.
+- [ ] Q10 Failure propagates nonzero.
+- [ ] Q11 Scoped cleanup leaves unrelated resources intact.
+- [ ] Q12 Local and Huram paths use same execution contract (Linux ARM; no Mac required).
+- [ ] Q13 No application-specific logic in generic kernel.
+
+## Continuation procedure
+
+Read current roadmap and exact candidate sources, identify first unresolved gate, change owning repository, verify negative cases, submit immutable Huram request, inspect actual job logs/artifacts, update this file. Do not mark a gate passed from a string marker alone. Keep prior failures and evidence links. No production promotion from static acceptance.
+
+## Work log
+
+- 2026-12-03: Architecture review recorded; no complete profile qualified. Next: repair generic materialization and immutable request checkout, then qualify export transport independently of real OCI capability.
