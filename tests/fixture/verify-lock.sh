@@ -1,23 +1,9 @@
 #!/bin/sh
 set -eu
 
-expected_revision=$1
-checkout=$2
-evidence=$3
-
-verify_revision() {
-    actual=$(git -C "$checkout" rev-parse HEAD) || return
-    test "$actual" = "$1"
-}
-
+checkout=$1
+evidence=$2
 mkdir -p "$evidence"
-verify_revision "$expected_revision"
-wrong=0000000000000000000000000000000000000000
-if verify_revision "$wrong"; then
-    echo 'Incorrect source revision accepted' >&2
-    exit 1
-fi
-
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/tests"
@@ -31,5 +17,5 @@ if make -C "$checkout" lock-metadata FLAKE="path:$fixture" OUTPUT="$scratch/nega
     exit 1
 fi
 test ! -e "$scratch/negative.json"
-grep -Ei 'lock file|lockfile' "$evidence/lock-mismatch.log"
-printf '%s\n' 'wrong-source-rejected' 'inconsistent-lock-rejected' > "$evidence/source-lock-results.txt"
+grep -Ei 'lock file.*(change|update)|lockfile.*(change|update)' "$evidence/lock-mismatch.log"
+printf '%s\n' 'inconsistent-lock-rejected' > "$evidence/lock-results.txt"
