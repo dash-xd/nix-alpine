@@ -18,14 +18,13 @@ in {
 
   mkProfile = args:
     let
-      parent = args.parent or null;
-      components = unique "profile components" ((if parent == null then [] else parent.components or []) ++ (args.components or []));
+      components = unique "profile components" (args.components or []);
       services = lib.foldl' (result: component: result // (component.services or {})) {} components;
     in {
       name = args.name or (throw "profile name is required");
-      parent = if parent == null then null else parent.name;
+      parent = args.parentName or null;
       inherit components services;
-      policies = (if parent == null then [] else parent.policies or []) ++ (args.policies or []);
+      policies = args.policies or [];
       runtimeEngine = args.runtimeEngine or "podman";
     };
 
