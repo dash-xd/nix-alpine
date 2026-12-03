@@ -45,8 +45,9 @@ compose-profile: compose-init
 compose-manifest: compose-init
 	@test -n "$(PROFILE)" || { echo 'PROFILE is required' >&2; exit 2; }
 	@mkdir -p "$(ARTIFACT_ROOT)"
-	@$(NIX) eval $(NIX_FEATURE_ARGS) $(NIX_ARGS) --json "$(COMPOSITION_FLAKE)#$(PROFILE)-manifest" > "$(MANIFEST).tmp"
-	@mv "$(MANIFEST).tmp" "$(MANIFEST)"
+	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-manifest" --out-link "$(MANIFEST).store"
+	@cp -L "$(MANIFEST).store" "$(MANIFEST)"
+	@rm -f "$(MANIFEST).store"
 	@echo "COMPOSITION_MANIFEST=$(MANIFEST)"
 
 compose-build: compose-manifest
