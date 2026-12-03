@@ -102,9 +102,10 @@ materialize:
 
 .PHONY: lock-metadata
 lock-metadata:
-	@test -n "$(OUTPUT)"
+	@test -n "$(OUTPUT)" || { echo 'OUTPUT is required' >&2; exit 2; }
 	@set -eu; mkdir -p "$$(dirname "$(OUTPUT)")"; \
 	  tmp=$$(mktemp "$(OUTPUT).XXXXXXXX"); \
 	  trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
-	  $(NIX) flake metadata $(NIX_FEATURE_ARGS) $(NIX_ARGS) --json --no-write-lock-file "$(FLAKE)" > "$$tmp"; \
-	  test -s "$tmp"; chmod 0644 "$tmp"; mv -fT "$tmp" "$(OUTPUT)"
+	  $(NIX) flake metadata $(NIX_FEATURE_ARGS) $(NIX_ARGS) --json --no-write-lock-file "$(FLAKE)" > "$$tmp" || { rc=$$?; echo "flake metadata failed (exit $$rc)" >&2; exit "$$rc"; }; \
+	  test -s "$$tmp" || { echo 'flake metadata returned empty output' >&2; exit 1; }; \
+	  chmod 0644 "$$tmp"; mv -fT "$$tmp" "$(OUTPUT)"
