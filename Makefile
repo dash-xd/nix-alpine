@@ -99,3 +99,12 @@ materialize:
 	  test ! -d "$(OUTPUT)" || test -L "$(OUTPUT)" || { echo 'refusing to overwrite existing directory' >&2; exit 2; }; \
 	  mv -fT "$$tmp/export" "$(OUTPUT)"; \
 	  test -e "$(OUTPUT)" && test ! -L "$(OUTPUT)"
+
+.PHONY: lock-metadata
+lock-metadata:
+	@test -n "$(OUTPUT)"
+	@set -eu; mkdir -p "$$(dirname "$(OUTPUT)")"; \
+	  tmp=$$(mktemp "$(OUTPUT).XXXXXXXX"); \
+	  trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
+	  $(NIX) flake metadata $(NIX_FEATURE_ARGS) $(NIX_ARGS) --json --no-write-lock-file "$(FLAKE)" > "$$tmp"; \
+	  test -s "$$tmp"; mv -fT "$$tmp" "$(OUTPUT)"
