@@ -16,12 +16,22 @@ printf '%s\n' '{ outputs = { self }: {}; }' > "$scratch/replacement/flake.nix"
 sed -i "s@github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c@path:$scratch/replacement@" "$fixture/flake.nix"
 grep -F "path:$scratch/replacement" "$fixture/flake.nix"
 cp "$fixture/flake.lock" "$scratch/original.lock"
-if make -C "$checkout" lock-metadata FLAKE="path:$fixture" OUTPUT="$scratch/negative.json" NIX_ARGS=--no-update-lock-file >"$evidence/lock-mismatch.log" 2>&1; then
+if make -C "$checkout" lock-metadata FLAKE="path:$fixture" OUTPUT="$scratch/negative.json" NIX_ARGS= >"$evidence/lock-mismatch.log" 2>&1; then
     echo 'Inconsistent dependency lock accepted' >&2
     exit 1
 fi
 cat "$evidence/lock-mismatch.log"
 test ! -e "$scratch/negative.json"
 cmp "$fixture/flake.lock" "$scratch/original.lock"
-grep -Ei 'lock file.*(changes|would|needs|requires|not allowed)|lockfile.*(changes|would|needs|requires|not allowed)|--no-update-lock-file' "$evidence/lock-mismatch.log"
+grep -F 'LOCK_MISMATCH:' "$evidence/lock-mismatch.log"
+for target in show check build run develop materialize; do
+    if make -C "$checkout" "$target" FLAKE="path:$fixture" TARGET=fixture-directory OUTPUT="$scratch/blocked" >"$evidence/blocked-$target.log" 2>&1; then
+        echo "Unexpected execution: $target" >&2; exit 1
+    fi
+    grep -F 'LOCK_MISMATCH:' "$evidence/blocked-$target.log"
+    test ! -e "$scratch/blocked"
+done
+mkdir -p "$scratch/empty"
+printf '%s\n' '{ outputs = { self }: {}; }' > "$scratch/empty/flake.nix"
+make -C "$checkout" lock-metadata FLAKE="path:$scratch/empty" OUTPUT="$evidence/input-free.json"
 printf '%s\n' 'inconsistent-lock-rejected' > "$evidence/lock-results.txt"
