@@ -1,23 +1,22 @@
 { pkgs }:
-
-/* Standard output names for a consuming composition flake. The flake owns the
-   actual checks; this helper only supplies the common profile vocabulary. */
-{ profileName, manifest, static, runtime, oci ? null, coreos ? null, all ? null }:
+{ profileName, manifest, static, runtime ? null, oci ? null, coreos ? null, all ? null, artifacts ? [] }:
 let
-  disabledCoreos = pkgs.writeShellScriptBin "${profileName}-coreos-disabled" ''
-    echo "COREOS_QUALIFICATION=disabled; set QUALIFY_COREOS=1 to enable" >&2
-    exit 2
+  lib = pkgs.lib;
+  capabilities = {
+    "${profileName}-manifest" = manifest;
+    "${profileName}-static" = static;
+  } // lib.optionalAttrs (runtime != null) {
+    "${profileName}-runtime" = runtime;
+  } // lib.optionalAttrs (oci != null) {
+    "${profileName}-oci" = oci;
+  } // lib.optionalAttrs (coreos != null) {
+    "${profileName}-coreos" = coreos;
+  };
+  realized = builtins.attrValues capabilities ++ artifacts;
+  bundle = pkgs.runCommand "${profileName}-all" {} ''
+    mkdir -p "$out"
+    printf '%s\n' ${lib.escapeShellArgs (map toString realized)} > "$out/outputs"
   '';
-  allOutput = if all != null then all else pkgs.writeShellScriptBin "${profileName}-all" ''
-    ${static}/bin/*
-    ${runtime}/bin/*
-    if [ "''${QUALIFY_COREOS:-0}" = 1 ]; then ${if coreos == null then disabledCoreos else coreos}/bin/*; fi
-  '';
-in {
-  "${profileName}-manifest" = manifest;
-  "${profileName}-static" = static;
-  "${profileName}-runtime" = runtime;
-  "${profileName}-oci" = if oci == null then manifest else oci;
-  "${profileName}-coreos" = if coreos == null then disabledCoreos else coreos;
-  "${profileName}-all" = allOutput;
+in capabilities // {
+  "${profileName}-all" = if all != null then all else bundle;
 }
