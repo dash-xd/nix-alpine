@@ -94,9 +94,8 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: .nix-volume-cache
-        key: volumes-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
-        restore-keys: |
-          volumes-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-restore-prefix }}
+        key: volumes-v5-root-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
+        restore-keys: ${{ inputs.cache-restore-prefix != '' && format('volumes-v5-root-{0}-{1}-{2}', runner.os, runner.arch, inputs.cache-restore-prefix) || '' }}
 
     - name: Validate restored volume archives
       id: cache-state
@@ -109,7 +108,7 @@ runs:
         image_id=$(docker image inspect --format '{{.Id}}' "$CACHE_IMAGE")
         if [[ -s nix-store.tar.gz && -s nix-user-cache.tar.gz && -s SHA256SUMS && -s builder-image-id ]] &&
            [[ "$(cat builder-image-id)" == "$image_id" ]] &&
-           sha256sum -c SHA256SUMS && gzip -t nix-store.tar.gz nix-user-cache.tar.gz; then
+           cmp SHA256SUMS <(sha256sum nix-store.tar.gz nix-user-cache.tar.gz) && gzip -t nix-store.tar.gz nix-user-cache.tar.gz; then
           echo "usable=true" >> "$GITHUB_OUTPUT"
         else
           echo "usable=false" >> "$GITHUB_OUTPUT"
@@ -119,8 +118,17 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        docker volume create "${{ inputs.store-volume }}" >/dev/null
-        docker volume create "${{ inputs.user-cache-volume }}" >/dev/null
+        store="${{ inputs.store-volume }}"
+        cache="${{ inputs.user-cache-volume }}"
+        test "$store" != "$cache"
+        for volume in "$store" "$cache"; do
+          if docker volume inspect "$volume" >/dev/null 2>&1; then
+            echo "CACHE_VOLUME_EXISTS: $volume" >&2
+            exit 1
+          fi
+        done
+        docker volume create --label "nix-alpine.run=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "$store" >/dev/null
+        docker volume create --label "nix-alpine.run=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "$cache" >/dev/null
 
     - name: Restore /nix volume
       if: steps.cache-state.outputs.usable == 'true'
@@ -133,7 +141,7 @@ runs:
           -v "$GITHUB_WORKSPACE/.nix-volume-cache:/cache:ro" \
           --entrypoint sh \
           "${{ inputs.image-name }}" \
-          -c 'rm -rf /volume/* /volume/.[!.]* /volume/..?* 2>/dev/null || true; tar -xzf /cache/nix-store.tar.gz -C /volume'
+          -c 'set -eu; test -z "$(ls -A /volume)"; tar -xzf /cache/nix-store.tar.gz -C /volume'
 
     - name: Restore Nix user cache volume
       if: steps.cache-state.outputs.usable == 'true'
@@ -146,7 +154,7 @@ runs:
           -v "$GITHUB_WORKSPACE/.nix-volume-cache:/cache:ro" \
           --entrypoint sh \
           "${{ inputs.image-name }}" \
-          -c 'rm -rf /volume/* /volume/.[!.]* /volume/..?* 2>/dev/null || true; tar -xzf /cache/nix-user-cache.tar.gz -C /volume'
+          -c 'set -eu; test -z "$(ls -A /volume)"; tar -xzf /cache/nix-user-cache.tar.gz -C /volume'
 
     - name: Prepare shared binary cache
       id: shared-cache
@@ -211,7 +219,7 @@ runs:
         AWS_ACCESS_KEY_ID: ${{ inputs.shared-cache-access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.shared-cache-secret-access-key }}
         AWS_EC2_METADATA_DISABLED: "true"
-        XDG_CACHE_HOME: /home/nixuser/.cache
+        XDG_CACHE_HOME: /root/.cache
       run: |
         set -euo pipefail
 
@@ -252,7 +260,7 @@ runs:
           -e AWS_SECRET_ACCESS_KEY
           -e AWS_EC2_METADATA_DISABLED
           -v "${{ inputs.store-volume }}:/nix"
-          -v "${{ inputs.user-cache-volume }}:/home/nixuser/.cache/nix"
+          -v "${{ inputs.user-cache-volume }}:/root/.cache/nix"
           -v "$GITHUB_WORKSPACE:/workspace"
           -w "/workspace/${{ inputs.workdir }}"
         )
@@ -267,6 +275,8 @@ runs:
           "${{ inputs.image-name }}" \
           bash -c '
             set -euo pipefail
+            chown -hR 0:0 /root/.cache/nix
+            test -z "$(find /root/.cache/nix ! -uid 0 -print -quit)"
             echo "::notice::running builder command with timeout $NIX_ALPINE_COMMAND_TIMEOUT"
             timeout --foreground "$NIX_ALPINE_COMMAND_TIMEOUT" bash --noprofile --norc -c "$NIX_ALPINE_BUILDER_COMMAND"
 
@@ -324,7 +334,7 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: .nix-volume-cache
-        key: volumes-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
+        key: volumes-v5-root-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
 
     - name: Write cross-repository artifact manifest
       if: success() && inputs.artifact-name != ''
