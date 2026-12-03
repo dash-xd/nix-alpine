@@ -1,4 +1,4 @@
-FROM alpine:latest
+FROM alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 RUN apk update && apk add --no-cache \
     bash \
@@ -39,7 +39,7 @@ COPY --chown=nixuser:nixuser \
     config/nix.conf \
     /home/nixuser/.config/nix/nix.conf
 
-RUN curl -L https://nixos.org/nix/install | bash -s -- --no-daemon
+RUN curl -L https://releases.nixos.org/nix/nix-2.36.0/install | bash -s -- --no-daemon
 
 ENV PATH=/home/nixuser/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH \
     NIXPKGS_ALLOW_UNFREE=1
@@ -53,9 +53,7 @@ COPY --chown=nixuser:nixuser \
 RUN . "$HOME/.nix-profile/etc/profile.d/nix.sh" && \
     packages="$(sed -e 's/#.*$//' -e '/^[[:space:]]*$/d' /tmp/pkgs.txt | tr '\n' ' ')" && \
     if [ -n "$packages" ]; then \
-      nix-channel --add https://nixos.org/channels/nixos-26.05 nixpkgs && \
-      nix-channel --update && \
-      nix-env -f '<nixpkgs>' -i $packages; \
+      nix-env -f https://github.com/NixOS/nixpkgs/archive/c555305170f8bdcc9d420912c04cdf3d6d61d08c.tar.gz -i $packages; \
     fi && \
     rm -f /tmp/pkgs.txt
 
