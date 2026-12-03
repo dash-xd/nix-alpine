@@ -108,31 +108,26 @@ runs:
         CACHE_IMAGE: ${{ inputs.image-name }}
       run: |
         set -euo pipefail
-        cd "$GITHUB_WORKSPACE/.nix-volume-cache"
         image_id=$(docker image inspect --format '{{.Id}}' "$CACHE_IMAGE")
-        if [[ -s nix-store.tar.gz && -s nix-user-cache.tar.gz && -s SHA256SUMS && -s builder-image-id ]] &&
-           [[ "$(cat builder-image-id)" == "$image_id" ]] &&
-           cmp SHA256SUMS <(sha256sum nix-store.tar.gz nix-user-cache.tar.gz) && gzip -t nix-store.tar.gz nix-user-cache.tar.gz; then
-          echo "usable=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "usable=false" >> "$GITHUB_OUTPUT"
+        rc=0
+        bash "$GITHUB_ACTION_PATH/guard.sh" validate "$GITHUB_WORKSPACE/.nix-volume-cache" "$image_id" || rc=$?
+        case "$rc" in
+          0) echo "usable=true" >> "$GITHUB_OUTPUT" ;;
+          3) echo "usable=false" >> "$GITHUB_OUTPUT" ;;
+          *) exit "$rc" ;;
+        esac
+        if [[ "$rc" == 3 && "${{ steps.restore.outputs.cache-hit }}" == true ]]; then
+          echo 'CACHE_INVALID_EXACT_HIT: change cache generation before retry' >&2
+          exit 1
         fi
 
     - name: Create named volumes
       shell: bash
+      env:
+        STORE: ${{ inputs.store-volume }}
+        CACHE: ${{ inputs.user-cache-volume }}
       run: |
-        set -euo pipefail
-        store="${{ inputs.store-volume }}"
-        cache="${{ inputs.user-cache-volume }}"
-        test "$store" != "$cache"
-        for volume in "$store" "$cache"; do
-          if docker volume inspect "$volume" >/dev/null 2>&1; then
-            echo "CACHE_VOLUME_EXISTS: $volume" >&2
-            exit 1
-          fi
-        done
-        docker volume create --label "nix-alpine.run=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "$store" >/dev/null
-        docker volume create --label "nix-alpine.run=$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT" "$cache" >/dev/null
+        bash "$GITHUB_ACTION_PATH/guard.sh" allocate "$STORE" "$CACHE" "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT"
 
     - name: Restore /nix volume
       if: steps.cache-state.outputs.usable == 'true'
