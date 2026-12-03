@@ -1,7 +1,9 @@
 SHELL := /bin/sh
 .DEFAULT_GOAL := help
 
-COMPOSITION_FLAKE ?= .
+FLAKE ?= .
+COMPOSITION_FLAKE ?= $(FLAKE)
+OUTPUT ?=
 PROFILE ?=
 TARGET ?=
 ARTIFACT_ROOT ?= .artifacts
@@ -45,9 +47,7 @@ compose-profile: compose-init
 compose-manifest: compose-init
 	@test -n "$(PROFILE)" || { echo 'PROFILE is required' >&2; exit 2; }
 	@mkdir -p "$(ARTIFACT_ROOT)"
-	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-manifest" --out-link "$(MANIFEST).store"
-	@cp -L "$(MANIFEST).store" "$(MANIFEST)"
-	@rm -f "$(MANIFEST).store"
+	@$(MAKE) --no-print-directory materialize FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(PROFILE)-manifest" OUTPUT="$(MANIFEST)"
 	@echo "COMPOSITION_MANIFEST=$(MANIFEST)"
 
 compose-build: compose-manifest
@@ -56,8 +56,7 @@ compose-build: compose-manifest
 
 compose-export: compose-build
 	@mkdir -p "$(ARTIFACT_ROOT)/archives"
-	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-oci" --out-link "$(ARTIFACT_ROOT)/profile-oci"
-	@test -e "$(ARTIFACT_ROOT)/profile-oci"
+	@$(MAKE) --no-print-directory materialize FLAKE="$(COMPOSITION_FLAKE)" TARGET="$(PROFILE)-oci" OUTPUT="$(ARTIFACT_ROOT)/profile-oci"
 	@echo 'COMPOSITION_EXPORT=passed'
 
 compose-run:
@@ -76,3 +75,27 @@ compose-qualify: compose-manifest compose-build
 	@if [ "$(QUALIFY_COREOS)" = 1 ]; then $(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(PROFILE)-coreos"; fi
 	@if [ -n "$(TARGET)" ]; then $(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(COMPOSITION_FLAKE)#$(TARGET)"; fi
 	@echo 'COMPOSITION_QUALIFICATION=passed'
+
+.PHONY: show check build run develop materialize
+show:
+	@$(NIX) flake show $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)"
+check:
+	@$(NIX) flake check $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)"
+build:
+	@$(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)$(if $(TARGET),#$(TARGET))" --no-link
+run:
+	@$(NIX) run $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)$(if $(TARGET),#$(TARGET))"
+develop:
+	@$(NIX) develop $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)$(if $(TARGET),#$(TARGET))"
+materialize:
+	@test -n "$(OUTPUT)" && test -n "$(TARGET)"
+	@set -eu; \
+	  mkdir -p "$$(dirname "$(OUTPUT)")"; \
+	  tmp=$$(mktemp -d "$$(dirname "$(OUTPUT)")/.materialize.XXXXXXXX"); \
+	  trap 'rm -rf "$$tmp"' EXIT HUP INT TERM; \
+	  $(NIX) build $(NIX_FEATURE_ARGS) $(NIX_ARGS) "$(FLAKE)#$(TARGET)" --out-link "$$tmp/result"; \
+	  test -e "$$tmp/result"; \
+	  cp -RL "$$tmp/result" "$$tmp/export"; \
+	  test ! -d "$(OUTPUT)" || test -L "$(OUTPUT)" || { echo 'refusing to overwrite existing directory' >&2; exit 2; }; \
+	  mv -fT "$$tmp/export" "$(OUTPUT)"; \
+	  test -e "$(OUTPUT)" && test ! -L "$(OUTPUT)"
