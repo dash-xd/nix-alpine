@@ -107,4 +107,4 @@ lock-metadata:
 	  tmp=$$(mktemp "$(OUTPUT).XXXXXXXX"); \
 	  trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
 	  $(NIX) flake metadata $(NIX_FEATURE_ARGS) $(NIX_ARGS) --json --no-write-lock-file "$(FLAKE)" > "$$tmp"; \
-	  test -s "$$tmp"; mv -fT "$$tmp" "$(OUTPUT)"
+	  test -s "$tmp"; chmod 0644 "$tmp"; mv -fT "$tmp" "$(OUTPUT)"
