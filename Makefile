@@ -79,8 +79,8 @@ compose-qualify: compose-manifest compose-build
 
 .PHONY: show check build run develop materialize verify-lock
 verify-lock:
-	@set -eu; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; \
-	  $(MAKE) --no-print-directory lock-metadata OUTPUT="$tmp/metadata.json"
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	  $(MAKE) --no-print-directory lock-metadata OUTPUT="$$tmp/metadata.json"
 
 show: verify-lock
 	@$(NIX) flake show $(NIX_FEATURE_ARGS) $(NIX_ARGS) --no-update-lock-file --no-write-lock-file "$(FLAKE)"
@@ -113,5 +113,5 @@ lock-metadata:
 	  trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
 	  $(NIX) flake metadata $(NIX_FEATURE_ARGS) $(NIX_ARGS) --json --no-write-lock-file "$(FLAKE)" > "$$tmp" || { rc=$$?; echo "flake metadata failed (exit $$rc)" >&2; exit "$$rc"; }; \
 	  test -s "$$tmp" || { echo 'flake metadata returned empty output' >&2; exit 1; }; \
-	  sh "$(LOCK_GUARD)" "$(FLAKE)" "$tmp"; \
-	  chmod 0644 "$tmp"; mv -fT "$$tmp" "$(OUTPUT)"
+	  sh "$(LOCK_GUARD)" "$(FLAKE)" "$$tmp"; \
+	  chmod 0644 "$$tmp"; mv -fT "$$tmp" "$(OUTPUT)"
