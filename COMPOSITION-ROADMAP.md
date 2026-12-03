@@ -74,3 +74,5 @@ Read current roadmap and exact candidate sources, identify first unresolved gate
 ## Work log
 
 - 2026-12-03: Architecture review recorded; no complete profile qualified. Next: repair generic materialization and immutable request checkout, then qualify export transport independently of real OCI capability.
+
+- 2026-12-03: Generic show/check/build/run/develop and shared materialize implemented in e976d392bcffd0c418a28b1d2b106fc46228150c; existing COMPOSITION_FLAKE retained temporarily for caller migration. Huram immutable request checkout and regular-file export check committed in 07c2711bac381d0aa703e9bf8725abfae0b8cef8. Attempt 14 request 61830b247a745b43399149bf60940824dc924209 submitted; qualification not yet observed. This tests metadata transport, not OCI bytes. Q01/Q05/Q07 remain unchecked pending evidence. Next after export pass: immutable locks and consumed pins, then real derivation-backed composition and cache integration.
