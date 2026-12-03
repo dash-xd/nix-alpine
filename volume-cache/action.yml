@@ -17,6 +17,10 @@ inputs:
     default: .
   command:
     required: true
+  offline-preflight:
+    description: Optional qualification command executed with network disabled before the ordinary builder command.
+    required: false
+    default: ""
   command-timeout:
     description: Maximum time allowed for the builder command, using GNU timeout syntax.
     required: false
@@ -155,6 +159,242 @@ runs:
           --entrypoint sh \
           "${{ inputs.image-name }}" \
           -c 'set -eu; test -z "$(ls -A /volume)"; tar -xzf /cache/nix-user-cache.tar.gz -C /volume'
+
+    - name: Run network-isolated preflight
+      if: inputs.offline-preflight != ''
+      shell: bash
+      env:
+        PREFLIGHT: ${{ inputs.offline-preflight }}
+        IMAGE: ${{ inputs.image-name }}
+        STORE: ${{ inputs.store-volume }}
+        CACHE: ${{ inputs.user-cache-volume }}
+        TIMEOUT: ${{ inputs.command-timeout }}
+      run: |
+        set -euo pipefail
+        docker run --rm --network none --user root \
+          -e HOME=/root -e USER=root -e XDG_CACHE_HOME=/root/.cache \
+          -e PREFLIGHT -e TIMEOUT \
+          -e NIX_CONFIG=
+      id: shared-cache
+      shell: bash
+      env:
+        BUCKET: ${{ inputs.shared-cache-bucket }}
+        ENDPOINT: ${{ inputs.shared-cache-endpoint }}
+        SCHEME: ${{ inputs.shared-cache-scheme }}
+        REGION: ${{ inputs.shared-cache-region }}
+        ACCESS_KEY_ID: ${{ inputs.shared-cache-access-key-id }}
+        SECRET_ACCESS_KEY: ${{ inputs.shared-cache-secret-access-key }}
+        PUBLIC_KEY: ${{ inputs.shared-cache-public-key }}
+        PRIVATE_KEY: ${{ inputs.shared-cache-private-key }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$BUCKET" ]]; then
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        for pair in \
+          "shared-cache-access-key-id:$ACCESS_KEY_ID" \
+          "shared-cache-secret-access-key:$SECRET_ACCESS_KEY" \
+          "shared-cache-public-key:$PUBLIC_KEY"; do
+          name="${pair%%:*}"
+          value="${pair#*:}"
+          if [[ -z "$value" ]]; then
+            echo "::error::$name is required when shared-cache-bucket is set"
+            exit 1
+          fi
+        done
+
+        cache_dir="$RUNNER_TEMP/nix-shared-cache"
+        mkdir -p "$cache_dir"
+        chmod 700 "$cache_dir"
+
+        if [[ -n "$PRIVATE_KEY" ]]; then
+          printf '%s\n' "$PRIVATE_KEY" > "$cache_dir/private-key"
+          chmod 600 "$cache_dir/private-key"
+          echo "::add-mask::$PRIVATE_KEY"
+          echo "publisher=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "publisher=false" >> "$GITHUB_OUTPUT"
+        fi
+
+        echo "::add-mask::$ACCESS_KEY_ID"
+        echo "::add-mask::$SECRET_ACCESS_KEY"
+        echo "enabled=true" >> "$GITHUB_OUTPUT"
+        echo "url=s3://$BUCKET?scheme=$SCHEME&endpoint=$ENDPOINT&region=$REGION" >> "$GITHUB_OUTPUT"
+
+    - name: Run builder
+      shell: bash
+      env:
+        NIX_ALPINE_BUILDER_COMMAND: ${{ inputs.command }}
+        NIX_SHARED_CACHE_ENABLED: ${{ steps.shared-cache.outputs.enabled }}
+        NIX_SHARED_CACHE_URL: ${{ steps.shared-cache.outputs.url }}
+        NIX_SHARED_CACHE_PUBLIC_KEY: ${{ inputs.shared-cache-public-key }}
+        NIX_SHARED_CACHE_PUBLISHER: ${{ steps.shared-cache.outputs.publisher }}
+        NIX_SHARED_CACHE_PUBLISH_PATHS: ${{ inputs.shared-cache-publish-paths }}
+        NIX_ALPINE_COMMAND_TIMEOUT: ${{ inputs.command-timeout }}
+        NIX_SHARED_CACHE_PUBLISH_TIMEOUT: ${{ inputs.publish-timeout }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.shared-cache-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.shared-cache-secret-access-key }}
+        AWS_EC2_METADATA_DISABLED: "true"
+        XDG_CACHE_HOME: /root/.cache
+      run: |
+        set -euo pipefail
+
+        NIX_CONFIG="$(cat <<'EOF'
+        experimental-features = nix-command flakes
+        sandbox = false
+        filter-syscalls = false
+        build-users-group = nixbld
+        EOF
+        )"
+
+        if [[ "$NIX_SHARED_CACHE_ENABLED" == "true" ]]; then
+          NIX_CONFIG="$NIX_CONFIG
+        extra-substituters = $NIX_SHARED_CACHE_URL
+        extra-trusted-public-keys = $NIX_SHARED_CACHE_PUBLIC_KEY"
+          if [[ "$NIX_SHARED_CACHE_PUBLISHER" == "true" ]]; then
+            NIX_CONFIG="$NIX_CONFIG
+        secret-key-files = /run/nix-shared-cache/private-key"
+          fi
+        fi
+        export NIX_CONFIG
+
+        docker_args=(
+          --rm
+          --user root
+          -e HOME=/root
+          -e USER=root
+          -e NIX_ALPINE_BUILDER_COMMAND
+          -e NIX_CONFIG
+          -e XDG_CACHE_HOME
+          -e NIX_SHARED_CACHE_ENABLED
+          -e NIX_SHARED_CACHE_URL
+          -e NIX_SHARED_CACHE_PUBLISHER
+          -e NIX_SHARED_CACHE_PUBLISH_PATHS
+          -e NIX_ALPINE_COMMAND_TIMEOUT
+          -e NIX_SHARED_CACHE_PUBLISH_TIMEOUT
+          -e AWS_ACCESS_KEY_ID
+          -e AWS_SECRET_ACCESS_KEY
+          -e AWS_EC2_METADATA_DISABLED
+          -v "${{ inputs.store-volume }}:/nix"
+          -v "${{ inputs.user-cache-volume }}:/root/.cache/nix"
+          -v "$GITHUB_WORKSPACE:/workspace"
+          -w "/workspace/${{ inputs.workdir }}"
+        )
+
+        if [[ "$NIX_SHARED_CACHE_PUBLISHER" == "true" ]]; then
+          docker_args+=(
+            -v "$RUNNER_TEMP/nix-shared-cache:/run/nix-shared-cache:ro"
+          )
+        fi
+
+        docker run "${docker_args[@]}" \
+          "${{ inputs.image-name }}" \
+          bash -c '
+            set -euo pipefail
+            chown -hR 0:0 /root/.cache/nix
+            test -z "$(find /root/.cache/nix ! -uid 0 -print -quit)"
+            echo "::notice::running builder command with timeout $NIX_ALPINE_COMMAND_TIMEOUT"
+            timeout --foreground "$NIX_ALPINE_COMMAND_TIMEOUT" bash --noprofile --norc -c "$NIX_ALPINE_BUILDER_COMMAND"
+
+            if [[ "$NIX_SHARED_CACHE_ENABLED" == "true" &&
+                  "$NIX_SHARED_CACHE_PUBLISHER" == "true" ]]; then
+              destination="$NIX_SHARED_CACHE_URL&secret-key=/run/nix-shared-cache/private-key"
+              for target in $NIX_SHARED_CACHE_PUBLISH_PATHS; do
+                resolved="$(readlink -f "$target")"
+                test -e "$resolved"
+                echo "::notice::publishing $resolved to shared Nix cache with timeout $NIX_SHARED_CACHE_PUBLISH_TIMEOUT"
+                timeout --foreground "$NIX_SHARED_CACHE_PUBLISH_TIMEOUT" nix copy --to "$destination" "$resolved"
+              done
+            fi
+          '
+
+    - name: Export /nix named volume
+      if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
+      shell: bash
+      run: |
+        set -euo pipefail
+        docker run --rm \
+          --user root \
+          -v "${{ inputs.store-volume }}:/volume:ro" \
+          -v "$GITHUB_WORKSPACE/.nix-volume-cache:/cache" \
+          --entrypoint sh \
+          "${{ inputs.image-name }}" \
+          -c 'tar -czf /cache/nix-store.tar.gz -C /volume .'
+
+    - name: Export Nix user cache named volume
+      if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
+      shell: bash
+      run: |
+        set -euo pipefail
+        docker run --rm \
+          --user root \
+          -v "${{ inputs.user-cache-volume }}:/volume:ro" \
+          -v "$GITHUB_WORKSPACE/.nix-volume-cache:/cache" \
+          --entrypoint sh \
+          "${{ inputs.image-name }}" \
+          -c 'tar -czf /cache/nix-user-cache.tar.gz -C /volume .'
+
+    - name: Record cache integrity and builder identity
+      if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
+      shell: bash
+      env:
+        CACHE_IMAGE: ${{ inputs.image-name }}
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE/.nix-volume-cache"
+        docker image inspect --format '{{.Id}}' "$CACHE_IMAGE" > builder-image-id
+        sha256sum nix-store.tar.gz nix-user-cache.tar.gz > SHA256SUMS
+
+    - name: Save named-volume archives
+      if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
+      uses: actions/cache/save@v4
+      with:
+        path: .nix-volume-cache
+        key: volumes-v5-root-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
+
+    - name: Write cross-repository artifact manifest
+      if: success() && inputs.artifact-name != ''
+      shell: bash
+      env:
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        CACHE_KEY: ${{ inputs.cache-key }}
+        CACHE_RESTORE_PREFIX: ${{ inputs.cache-restore-prefix }}
+      run: |
+        set -euo pipefail
+        mkdir -p .nix-volume-cache
+        jq -n \
+          --arg schema "1" \
+          --arg artifact_name "$ARTIFACT_NAME" \
+          --arg source_repo "$GITHUB_REPOSITORY" \
+          --arg source_sha "$GITHUB_SHA" \
+          --arg source_run_id "$GITHUB_RUN_ID" \
+          --arg cache_key "$CACHE_KEY" \
+          --arg cache_restore_prefix "$CACHE_RESTORE_PREFIX" \
+          '{
+            schema: ($schema|tonumber),
+            artifact_name: $artifact_name,
+            source_repo: $source_repo,
+            source_sha: $source_sha,
+            source_run_id: $source_run_id,
+            cache_key: $cache_key,
+            cache_restore_prefix: $cache_restore_prefix
+          }' > .nix-volume-cache/manifest.json
+
+    - name: Publish named-volume cache artifact
+      if: success() && inputs.artifact-name != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: .nix-volume-cache/
+        retention-days: ${{ inputs.artifact-retention-days }}
+        if-no-files-found: error
+        include-hidden-files: true
+experimental-features = nix-command flakes\nsandbox = false\nfilter-syscalls = false\nbuild-users-group = nixbld' \
+          -v "$STORE:/nix" -v "$CACHE:/root/.cache/nix" \
+          -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
+          "$IMAGE" bash -c 'set -eu; chown -hR 0:0 /root/.cache/nix; timeout --foreground "$TIMEOUT" bash --noprofile --norc -c "$PREFLIGHT"'
 
     - name: Prepare shared binary cache
       id: shared-cache
