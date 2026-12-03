@@ -94,17 +94,22 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: .nix-volume-cache
-        key: volumes-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
+        key: volumes-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
         restore-keys: |
-          volumes-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-restore-prefix }}
+          volumes-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-restore-prefix }}
 
     - name: Validate restored volume archives
       id: cache-state
       shell: bash
+      env:
+        CACHE_IMAGE: ${{ inputs.image-name }}
       run: |
         set -euo pipefail
-        if [[ -s "$GITHUB_WORKSPACE/.nix-volume-cache/nix-store.tar.gz" &&
-              -s "$GITHUB_WORKSPACE/.nix-volume-cache/nix-user-cache.tar.gz" ]]; then
+        cd "$GITHUB_WORKSPACE/.nix-volume-cache"
+        image_id=$(docker image inspect --format '{{.Id}}' "$CACHE_IMAGE")
+        if [[ -s nix-store.tar.gz && -s nix-user-cache.tar.gz && -s SHA256SUMS && -s builder-image-id ]] &&
+           [[ "$(cat builder-image-id)" == "$image_id" ]] &&
+           sha256sum -c SHA256SUMS && gzip -t nix-store.tar.gz nix-user-cache.tar.gz; then
           echo "usable=true" >> "$GITHUB_OUTPUT"
         else
           echo "usable=false" >> "$GITHUB_OUTPUT"
@@ -232,6 +237,8 @@ runs:
         docker_args=(
           --rm
           --user root
+          -e HOME=/root
+          -e USER=root
           -e NIX_ALPINE_BUILDER_COMMAND
           -e NIX_CONFIG
           -e XDG_CACHE_HOME
@@ -276,7 +283,7 @@ runs:
           '
 
     - name: Export /nix named volume
-      if: always() && steps.restore.outputs.cache-hit != 'true'
+      if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
       shell: bash
       run: |
         set -euo pipefail
@@ -289,7 +296,7 @@ runs:
           -c 'tar -czf /cache/nix-store.tar.gz -C /volume .'
 
     - name: Export Nix user cache named volume
-      if: always() && steps.restore.outputs.cache-hit != 'true'
+      if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
       shell: bash
       run: |
         set -euo pipefail
@@ -301,15 +308,26 @@ runs:
           "${{ inputs.image-name }}" \
           -c 'tar -czf /cache/nix-user-cache.tar.gz -C /volume .'
 
+    - name: Record cache integrity and builder identity
+      if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
+      shell: bash
+      env:
+        CACHE_IMAGE: ${{ inputs.image-name }}
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_WORKSPACE/.nix-volume-cache"
+        docker image inspect --format '{{.Id}}' "$CACHE_IMAGE" > builder-image-id
+        sha256sum nix-store.tar.gz nix-user-cache.tar.gz > SHA256SUMS
+
     - name: Save named-volume archives
-      if: always() && steps.restore.outputs.cache-hit != 'true'
+      if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
       uses: actions/cache/save@v4
       with:
         path: .nix-volume-cache
-        key: volumes-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
+        key: volumes-v4-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}
 
     - name: Write cross-repository artifact manifest
-      if: always() && inputs.artifact-name != ''
+      if: success() && inputs.artifact-name != ''
       shell: bash
       env:
         ARTIFACT_NAME: ${{ inputs.artifact-name }}
@@ -337,7 +355,7 @@ runs:
           }' > .nix-volume-cache/manifest.json
 
     - name: Publish named-volume cache artifact
-      if: always() && inputs.artifact-name != ''
+      if: success() && inputs.artifact-name != ''
       uses: actions/upload-artifact@v4
       with:
         name: ${{ inputs.artifact-name }}
