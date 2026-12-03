@@ -115,3 +115,8 @@ lock-metadata:
 	  test -s "$$tmp" || { echo 'flake metadata returned empty output' >&2; exit 1; }; \
 	  sh "$(LOCK_GUARD)" "$(FLAKE)" "$$tmp"; \
 	  chmod 0644 "$$tmp"; mv -fT "$$tmp" "$(OUTPUT)"
+
+.PHONY: qualify-cache
+CACHE_TEST_IMAGE ?= nix-alpine:profile
+qualify-cache:
+	@bash tests/fixture/verify-cache.sh "$(ARTIFACT_ROOT)" "$(CACHE_TEST_IMAGE)"
