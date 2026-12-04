@@ -35,6 +35,10 @@ inputs:
   user-cache-volume:
     required: false
     default: nix-alpine-user-cache
+  qualification-local-cache:
+    description: Absolute runner-local disposable binary cache directory; never combine with a bucket.
+    required: false
+    default: ""
   shared-cache-bucket:
     description: Optional S3/S3-compatible bucket name for the cross-repository Nix binary cache.
     required: false
@@ -190,6 +194,7 @@ runs:
       id: shared-cache
       shell: bash
       env:
+        LOCAL_TEST_CACHE: ${{ inputs.qualification-local-cache }}
         BUCKET: ${{ inputs.shared-cache-bucket }}
         ENDPOINT: ${{ inputs.shared-cache-endpoint }}
         SCHEME: ${{ inputs.shared-cache-scheme }}
@@ -199,6 +204,15 @@ runs:
         PUBLIC_KEY: ${{ inputs.shared-cache-public-key }}
       run: |
         set -euo pipefail
+        if [[ -n "$LOCAL_TEST_CACHE" ]]; then
+          [[ -z "$BUCKET" && "$LOCAL_TEST_CACHE" == "$RUNNER_TEMP/"* && -d "$LOCAL_TEST_CACHE" && ! -L "$LOCAL_TEST_CACHE" ]]
+          [[ -n "$ACCESS_KEY_ID" && -n "$SECRET_ACCESS_KEY" && -n "$PUBLIC_KEY" ]]
+          echo "::add-mask::$ACCESS_KEY_ID"
+          echo "::add-mask::$SECRET_ACCESS_KEY"
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          echo "url=file:///publication" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         if [[ -z "$BUCKET" ]]; then
           echo "enabled=false" >> "$GITHUB_OUTPUT"
           exit 0
@@ -289,6 +303,7 @@ runs:
         AWS_ACCESS_KEY_ID: ${{ inputs.shared-cache-write-access-key-id }}
         AWS_SECRET_ACCESS_KEY: ${{ inputs.shared-cache-write-secret-access-key }}
         READ_ACCESS_KEY_ID: ${{ inputs.shared-cache-access-key-id }}
+        LOCAL_TEST_CACHE: ${{ inputs.qualification-local-cache }}
         DESTINATION: ${{ steps.shared-cache.outputs.url }}
         PUBLISH_PATHS: ${{ inputs.shared-cache-publish-paths }}
         PUBLISH_TIMEOUT: ${{ inputs.publish-timeout }}
@@ -335,8 +350,20 @@ runs:
         docker image inspect --format '{{.Id}}' "$CACHE_IMAGE" > builder-image-id
         sha256sum nix-store.tar.gz nix-user-cache.tar.gz > SHA256SUMS
 
-    - name: Save named-volume archives
+    - name: Reject literal credentials in volume snapshots
       if: success() && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
+      shell: bash
+      env:
+        READ_ID: ${{ inputs.shared-cache-access-key-id }}
+        READ_SECRET: ${{ inputs.shared-cache-secret-access-key }}
+        WRITE_ID: ${{ inputs.shared-cache-write-access-key-id }}
+        WRITE_SECRET: ${{ inputs.shared-cache-write-secret-access-key }}
+        SIGNING_KEY: ${{ inputs.shared-cache-private-key }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/check-archive-secrets.py" "$GITHUB_WORKSPACE/.nix-volume-cache/nix-store.tar.gz" "$GITHUB_WORKSPACE/.nix-volume-cache/nix-user-cache.tar.gz"
+
+    - name: Save named-volume archives
+      if: success() && inputs.qualification-local-cache == '' && (steps.restore.outputs.cache-hit != 'true' || steps.cache-state.outputs.usable != 'true')
       uses: actions/cache/save@v4
       with:
         path: .nix-volume-cache
