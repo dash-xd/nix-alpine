@@ -13,10 +13,18 @@ export STORE="publisher-test-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$$
 owner="$STORE"
 mkdir -p "$GITHUB_WORKSPACE" "$LOCAL_TEST_CACHE"
 cleanup() {
+  local rc=$? cleanup_rc=0
+  trap - EXIT
   if [[ "$(docker volume inspect --format '{{index .Labels "nix-alpine.run"}}' "$STORE" 2>/dev/null || true)" == "$owner" ]]; then
-    docker volume rm "$STORE" >/dev/null
+    docker volume rm "$STORE" >/dev/null || cleanup_rc=$?
   fi
-  rm -rf "$scratch"
+  sudo rm -rf -- "$scratch" || cleanup_rc=$?
+  if [[ -e "$scratch" ]]; then cleanup_rc=1; fi
+  if (( cleanup_rc == 0 )); then
+    printf '%s\n' 'fixture-cleanup: passed' >> "$evidence/publisher-results.txt"
+  fi
+  if (( rc != 0 )); then exit "$rc"; fi
+  exit "$cleanup_rc"
 }
 trap cleanup EXIT
 docker volume create --label "nix-alpine.run=$owner" "$STORE" >/dev/null
