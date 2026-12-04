@@ -1,4 +1,6 @@
-# Shared Nix binary cache
+# Optional shared Nix binary cache
+
+Disabled by default. Ordinary Huram qualifications use local/shared Nix stores and Blacksmith cache without cloud credentials. Remote IAM and publication are not prerequisites for generic composition. Enable only for a justified independent-store distribution requirement.
 
 The `volume-cache` composite now supports two cache tiers:
 
@@ -32,11 +34,12 @@ Repository/organization variable:
 Repository/organization secrets:
   NIX_SHARED_CACHE_ACCESS_KEY_ID
   NIX_SHARED_CACHE_SECRET_ACCESS_KEY
-  NIX_SHARED_CACHE_PRIVATE_KEY
+  NIX_SHARED_CACHE_WRITE_ACCESS_KEY_ID  # publishers only
+  NIX_SHARED_CACHE_WRITE_SECRET_ACCESS_KEY  # publishers only
+  NIX_SHARED_CACHE_PRIVATE_KEY  # publishers only
 ```
 
-The private signing key is only required on builders that publish. Read-only
-consumers need the bucket, HMAC credentials and public signing key.
+The ordinary HMAC identity must have read-only IAM permissions. Publication uses a distinct write identity and private signing key in a separate container. Read-only consumers omit both write credentials and the private key. Distinct IDs alone do not prove IAM separation. Production IAM is deferred.
 
 Example:
 
@@ -55,10 +58,13 @@ Example:
     shared-cache-access-key-id: ${{ secrets.NIX_SHARED_CACHE_ACCESS_KEY_ID }}
     shared-cache-secret-access-key: ${{ secrets.NIX_SHARED_CACHE_SECRET_ACCESS_KEY }}
     shared-cache-public-key: ${{ vars.NIX_SHARED_CACHE_PUBLIC_KEY }}
+    shared-cache-write-access-key-id: ${{ secrets.NIX_SHARED_CACHE_WRITE_ACCESS_KEY_ID }}
+    shared-cache-write-secret-access-key: ${{ secrets.NIX_SHARED_CACHE_WRITE_SECRET_ACCESS_KEY }}
     shared-cache-private-key: ${{ secrets.NIX_SHARED_CACHE_PRIVATE_KEY }}
 
     command: |
-      nix build .#default -L
+      make build FLAKE=. TARGET=default
+      nix build .#default --no-update-lock-file --no-write-lock-file --out-link result
 ```
 
 When `shared-cache-bucket` is empty, the action behaves exactly like the
@@ -95,6 +101,8 @@ The artifact contains:
 ```text
 nix-store.tar.gz
 nix-user-cache.tar.gz
+SHA256SUMS
+builder-image-id
 manifest.json
 ```
 
@@ -137,5 +145,4 @@ repo B Actions cache
 repo B named /nix volume
 ```
 
-Artifacts are transport snapshots, not authoritative state. The Nix store's
-content-addressing still determines object identity.
+Artifacts are trusted transport snapshots, not authoritative state. Raw tar snapshots are not authenticated Nix binary caches. Prefer shared mounts or native closure transfer; retain relay only when justified.
