@@ -120,3 +120,7 @@ lock-metadata:
 CACHE_TEST_IMAGE ?= nix-alpine:profile
 qualify-cache:
 	@bash tests/fixture/verify-cache.sh "$(ARTIFACT_ROOT)" "$(CACHE_TEST_IMAGE)"
+
+.PHONY: qualify-publisher
+qualify-publisher:
+	@bash tests/fixture/verify-publisher.sh "$(ARTIFACT_ROOT)" "$(CACHE_TEST_IMAGE)"
