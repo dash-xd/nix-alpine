@@ -5,7 +5,15 @@ if [[ -z "${PRIVATE_KEY:-}" ]]; then
   exit 0
 fi
 [[ -n "$AWS_ACCESS_KEY_ID" && -n "$AWS_SECRET_ACCESS_KEY" && -n "$DESTINATION" && "$AWS_ACCESS_KEY_ID" != "$READ_ACCESS_KEY_ID" ]] || { echo CACHE_PUBLISH_CREDENTIALS >&2; exit 3; }
-[[ "$DESTINATION" == s3://* && "$DESTINATION" != *secret-key=* && "$DESTINATION" != *$'\n'* ]] || { echo CACHE_PUBLISH_DESTINATION >&2; exit 3; }
+transport=()
+if [[ "$DESTINATION" == file:///publication && -n "${LOCAL_TEST_CACHE:-}" ]]; then
+  [[ -d "$LOCAL_TEST_CACHE" && ! -L "$LOCAL_TEST_CACHE" ]] || exit 3
+  transport=(--network none -v "$LOCAL_TEST_CACHE:/publication")
+  DESTINATION='file:///publication?'
+elif [[ "$DESTINATION" != s3://* || "$DESTINATION" == *secret-key=* || "$DESTINATION" == *$'\n'* ]]; then
+  echo CACHE_PUBLISH_DESTINATION >&2
+  exit 3
+fi
 # Resolve only caller-authorized output links using a credential-free container.
 read -r -a targets <<< "$PUBLISH_PATHS"
 (( ${#targets[@]} > 0 ))
@@ -25,7 +33,7 @@ trap 'rm -rf -- "$keydir"' EXIT
 umask 077
 printf '%s\n' "$PRIVATE_KEY" > "$keydir/key"
 unset PRIVATE_KEY
-docker run --rm --user root --entrypoint bash -e HOME=/root -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_EC2_METADATA_DISABLED=true -e DESTINATION -e PUBLISH_TIMEOUT -e NIX_CONFIG='experimental-features = nix-command flakes' -v "$STORE:/nix" -v "$keydir:/run/nix-publisher:ro" "$IMAGE" -c '
+docker run --rm "${transport[@]}" --user root --entrypoint bash -e HOME=/root -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_EC2_METADATA_DISABLED=true -e DESTINATION -e PUBLISH_TIMEOUT -e NIX_CONFIG='experimental-features = nix-command flakes' -v "$STORE:/nix" -v "$keydir:/run/nix-publisher:ro" "$IMAGE" -c '
   set -euo pipefail
   for path in "$@"; do
     timeout --foreground "$PUBLISH_TIMEOUT" nix copy --to "$DESTINATION&secret-key=/run/nix-publisher/key" "$path"
