@@ -124,3 +124,9 @@ qualify-cache:
 .PHONY: qualify-publisher
 qualify-publisher:
 	@bash tests/fixture/verify-publisher.sh "$(ARTIFACT_ROOT)" "$(CACHE_TEST_IMAGE)"
+
+.PHONY: qualify-composite-build qualify-composite-verify
+qualify-composite-build:
+	@bash tests/fixture/verify-composite.sh build
+qualify-composite-verify:
+	@bash tests/fixture/verify-composite.sh verify "$(LOCAL_TEST_CACHE)" "$(ARTIFACT_ROOT)" "$(CACHE_TEST_IMAGE)"
